@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Manrope, JetBrains_Mono } from "next/font/google";
 import { InkProvider } from "@/lib/ink/react";
 import { PrinterShell } from "@/components/printer-shell";
+import { Telemetry } from "@/components/telemetry";
 import "./globals.css";
 
 const manrope = Manrope({
@@ -21,9 +22,26 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "The Brand Concept — Digital Creative & Engineering Agency",
+  metadataBase: new URL("https://weirdly-nerd.github.io/Demo-Agency"),
+  title: {
+    default: "The Brand Concept — Digital Creative & Engineering Agency",
+    template: "%s | The Brand Concept",
+  },
   description:
     "Turning ideas into digital experiences worth remembering. Websites, mobile applications, dashboards, custom software, SaaS, and AI automation.",
+  openGraph: {
+    type: "website",
+    siteName: "The Brand Concept",
+    title: "The Brand Concept — Digital Creative & Engineering Agency",
+    description:
+      "Turning ideas into digital experiences worth remembering. Websites, mobile applications, dashboards, custom software, SaaS, and AI automation.",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "The Brand Concept — Digital Creative & Engineering Agency",
+    description:
+      "Turning ideas into digital experiences worth remembering. Websites, mobile applications, dashboards, custom software, SaaS, and AI automation.",
+  },
 };
 
 export default function RootLayout({
@@ -38,6 +56,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="antialiased">
+        <Telemetry />
         <InkProvider>
           <PrinterShell>{children}</PrinterShell>
         </InkProvider>

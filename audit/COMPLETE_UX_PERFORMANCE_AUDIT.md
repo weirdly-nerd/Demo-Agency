@@ -3,7 +3,7 @@
 **Project:** The Brand Concept (`Demo-Agency`)  
 **Workspace:** `/Users/jay/Downloads/Reel`  
 **Live Deployment:** https://weirdly-nerd.github.io/Demo-Agency/ (`gh-pages` branch)  
-**Phase:** Phase 2 — High-Impact UX, Accessibility, WebGL Recovery & Asset Fixes Completed  
+**Phase:** Phase 3 — Cleanup, SEO, Modularization & Strict Build Complete  
 
 ---
 
@@ -11,32 +11,33 @@
 
 The application renders a visually distinctive interactive 3D thermal printer (`nerd_maxer`) built in Three.js that reveals the **The Brand Concept** website as tiled `THREE.CanvasTexture` segments emerging from the printer's outlet slot and coiling backward into a textured spiral roll at the top of the viewport.
 
-The static export compiles cleanly (`25/25` routes, **`10.37 MB`** total `out/`, down from `12.37 MB`), `npx tsc --noEmit` exits `0`, and every major route returns `HTTP 200` on GitHub Pages.
+The static export compiles cleanly (`27/27` routes incl. `/sitemap.xml` and `/robots.txt`, **`10.44 MB`** total `out/`, down from `12.37 MB`), with **`typescript.ignoreBuildErrors: false`** enforced directly inside `next build`.
 
-Phase 1 identified **19 distinct, evidence-backed issues** across **UX, Accessibility, 3D/WebGL Performance, Frontend Bundle Health, Responsiveness, and SEO/Architecture**. **Phase 2 resolved 11 of 19 issues** (including all **4 Critical** issues), with **8 remaining** deferred to Phase 3+.
+Phase 1 identified **19 distinct, evidence-backed issues**. **Phase 2 & Phase 3 resolved 17 of 19 issues** (all **4 Critical**, **5/6 High**, **5/6 Medium**, **3/3 Low**). Only **2 architectural/UX-tuning items remain** (`HIGH-03` per-section texture invalidation, `MEDIUM-02` mobile pinch-zoom / small-text floor).
 
-### Measured Before vs. After Metrics (From Local Static Export `out/`)
+### Measured Progress Across Phases (Local Static Export `out/`)
 
-| Metric | Phase 1 Baseline | Phase 2 After | Delta |
-|---|---:|---:|---:|
-| Total `out/` static export size | **12.37 MB** | **10.37 MB** | **-2.00 MB (-16.2%)** |
-| Unused `public/printer*.png` shipped | **2,082.8 KB** | **0 KB** | **-2,082.8 KB (-100%)** |
-| Total exported JS | **2,678.7 KB** | **2,688.8 KB** | +10.1 KB (fallback UI + a11y + recovery handlers) |
-| Total exported CSS | **169.9 KB** | **170.2 KB** | +0.3 KB |
-| Total exported Fonts | **237.8 KB** | **237.7 KB** | -0.1 KB |
-| Exported HTML pages | **24** (`25` routes) | **24** (`25` routes) | 0 |
-| `/` First Load JS (Next.js build) | **548 kB** | **549 kB** | +1 kB (`Printer3D` moved to `next/dynamic` `ssr: false`; `html-to-image` lazy-imported on capture) |
-| Unused Looseleaf blocks in repo | **10 / 12** | **10 / 12** | Unchanged (Phase 3) |
-| Unused npm dependency (`framer-motion`) | **0 imports** | **0 imports** | Unchanged (Phase 3) |
+| Metric | Phase 1 Baseline | Phase 2 After | Phase 3 After | Total Delta |
+|---|---:|---:|---:|---:|
+| Total `out/` static export size | **12.37 MB** | **10.37 MB** | **10.44 MB** | **-1.93 MB (-15.6%)** |
+| Unused `public/printer*.png` shipped | **2,082.8 KB** | **0 KB** | **0 KB** | **-2,082.8 KB (-100%)** |
+| Total exported JS | **2,678.7 KB** | **2,688.8 KB** | **2,691.7 KB** | +13.0 KB |
+| Total exported CSS | **169.9 KB** | **170.2 KB** | **161.8 KB** | **-8.1 KB (-4.8%)** |
+| Exported routes | `25` | `25` | **`27`** (incl. `sitemap.xml`, `robots.txt`) | +2 |
+| `/` First Load JS (`next build`) | **548 kB** | **549 kB** | **549 kB** | +1 kB (`Printer3D` dynamic `ssr: false`, `html-to-image` lazy) |
+| Unused Looseleaf blocks in repo | **10 / 12** | **10 / 12** | **0 / 2** | **-10 blocks** |
+| Unused npm dependency (`framer-motion`) | Present | Present | **Removed** | **-1 dep** |
+| `typescript.ignoreBuildErrors` | `true` | `true` | **`false`** | **Strict build** |
 
-### Phase 2 Resolution Status
+### Resolution Status
 
 | Status | Count | Issue IDs |
 |---|---:|---|
 | **RESOLVED (Phase 2)** | **11** | `CRITICAL-01`, `CRITICAL-02`, `CRITICAL-03`, `CRITICAL-04`, `HIGH-01`, `HIGH-02`, `HIGH-05`, `HIGH-06`, `MEDIUM-03`, `MEDIUM-05`, `MEDIUM-06` |
-| **UNRESOLVED (Deferred / Phase 3+)** | **8** | `HIGH-03`, `HIGH-04`, `MEDIUM-01`, `MEDIUM-02`, `MEDIUM-04`, `LOW-01`, `LOW-02`, `LOW-03` |
+| **RESOLVED (Phase 3)** | **6** | `HIGH-04`, `MEDIUM-01`, `MEDIUM-04`, `LOW-01`, `LOW-02`, `LOW-03` |
+| **UNRESOLVED (Future Work)** | **2** | `HIGH-03`, `MEDIUM-02` |
 
-> *Note on Core Web Vitals:* Synthetic browser Lighthouse scores (`LCP`, `INP`, `CLS`, `FCP`, `TBT`, `TTFB`) were **not fabricated** because Chrome remote debugging was unavailable in this session. Measure live Core Web Vitals in Phase 4 once Chrome DevTools / Lighthouse is attached.
+> *Note on Core Web Vitals:* Synthetic browser Lighthouse scores (`LCP`, `INP`, `CLS`, `FCP`, `TBT`, `TTFB`) were **not fabricated** because Chrome remote debugging was unavailable in this session. Measure live Core Web Vitals once Chrome DevTools / Lighthouse is attached.
 
 ---
 
