@@ -1,0 +1,510 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import * as THREE from "three";
+import { toCanvas } from "html-to-image";
+import { Paper } from "@/components/ui/paper";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Icon } from "@/components/ui/icon";
+import { Printer3D, type PaperTileData } from "@/components/printer-3d";
+import { BrandBackdrop } from "@/components/brand-backdrop";
+import { BRAND, NAV_LINKS } from "@/lib/site-data";
+
+type LayoutTier = "mobile" | "tablet" | "desktop";
+
+function getCaptureConfig(vw: number): {
+  tier: LayoutTier;
+  widthPx: number;
+  tileHeightPx: number;
+  maxPixelRatio: number;
+} {
+  if (vw < 600) {
+    return { tier: "mobile", widthPx: 420, tileHeightPx: 1024, maxPixelRatio: 1.15 };
+  }
+  if (vw < 1024) {
+    return { tier: "tablet", widthPx: 640, tileHeightPx: 1024, maxPixelRatio: 1.25 };
+  }
+  return { tier: "desktop", widthPx: 760, tileHeightPx: 1024, maxPixelRatio: 1.35 };
+}
+
+/**
+ * Integrated Responsive 3D Printer + DOM-to-Texture Tiled Paper Shell.
+ * Adapts capture width, texture tile quality, DPR, and touch gestures across
+ * 320px portrait mobile through 2560px+ ultra-wide displays.
+ */
+export function PrinterShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [dark, setDark] = React.useState(false);
+  const [hasStarted, setHasStarted] = React.useState(false);
+  const [isPrinting, setIsPrinting] = React.useState(false);
+  const [isCapturing, setIsCapturing] = React.useState(false);
+  const [touchRotateMode, setTouchRotateMode] = React.useState(false);
+  const [pct, setPct] = React.useState(0);
+  const [docHeightPx, setDocHeightPx] = React.useState(2600);
+  const [tiles, setTiles] = React.useState<PaperTileData[]>([]);
+  const [cfg, setCfg] = React.useState<{
+    tier: LayoutTier;
+    widthPx: number;
+    tileHeightPx: number;
+    maxPixelRatio: number;
+  }>({ tier: "desktop", widthPx: 760, tileHeightPx: 1024, maxPixelRatio: 1.5 });
+
+  const sourceRef = React.useRef<HTMLDivElement | null>(null);
+  const scrollProgressRef = React.useRef(0);
+  const captureSeqRef = React.useRef(0);
+  const fontsReadyRef = React.useRef(false);
+  const routeCacheRef = React.useRef<Map<string, { tiles: PaperTileData[]; docHeightPx: number }>>(new Map());
+  const pathnameRef = React.useRef(pathname);
+  pathnameRef.current = pathname;
+  const darkRef = React.useRef(dark);
+  darkRef.current = dark;
+  const cfgRef = React.useRef(cfg);
+  cfgRef.current = cfg;
+
+  React.useEffect(() => {
+    const saved = typeof window !== "undefined" ? localStorage.getItem("tbc-theme") : null;
+    if (saved === "dark") {
+      setDark(true);
+      document.documentElement.classList.add("dark");
+    }
+    const initial = getCaptureConfig(window.innerWidth);
+    cfgRef.current = initial;
+    setCfg(initial);
+  }, []);
+
+  // Capture off-screen real website DOM into sequential GPU-safe texture tiles.
+  // Cached per (route | tier | theme) so returning to visited pages is 0ms instant!
+  const captureWebsiteTiles = React.useCallback(async (fast = false, forceRefresh = false) => {
+    const el = sourceRef.current;
+    if (!el) return;
+    const { tier, widthPx, tileHeightPx, maxPixelRatio } = cfgRef.current;
+    const cacheKey = `${pathnameRef.current}|${tier}|${darkRef.current ? "dark" : "light"}`;
+
+    if (!forceRefresh) {
+      const cached = routeCacheRef.current.get(cacheKey);
+      if (cached) {
+        setDocHeightPx(cached.docHeightPx);
+        setTiles(cached.tiles);
+        return;
+      }
+    }
+
+    const seq = ++captureSeqRef.current;
+    setIsCapturing(true);
+
+    try {
+      if (!fontsReadyRef.current && document.fonts?.ready) {
+        await document.fonts.ready;
+        fontsReadyRef.current = true;
+      }
+      if (fast) {
+        await new Promise((r) => requestAnimationFrame(() => r(null)));
+      } else {
+        await new Promise((r) => setTimeout(r, 90));
+      }
+      if (seq !== captureSeqRef.current) return;
+
+      const fullHeight = Math.max(800, Math.ceil(el.scrollHeight));
+      const dpr = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+
+      const masterCanvas = await toCanvas(el, {
+        width: widthPx,
+        height: fullHeight,
+        pixelRatio: dpr,
+        cacheBust: false,
+        skipAutoScale: true,
+        skipFonts: true,
+        backgroundColor: "#f8f5ee",
+      });
+      if (seq !== captureSeqRef.current) return;
+
+      const scaleX = masterCanvas.width / widthPx;
+      const scaleY = masterCanvas.height / fullHeight;
+      const nextTiles: PaperTileData[] = [];
+
+      for (let yPx = 0; yPx < fullHeight; yPx += tileHeightPx) {
+        const hPx = Math.min(tileHeightPx, fullHeight - yPx);
+        const tileCanvas = document.createElement("canvas");
+        tileCanvas.width = Math.max(1, Math.round(widthPx * scaleX));
+        tileCanvas.height = Math.max(1, Math.round(hPx * scaleY));
+        const ctx = tileCanvas.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#f8f5ee";
+          ctx.fillRect(0, 0, tileCanvas.width, tileCanvas.height);
+          ctx.drawImage(
+            masterCanvas,
+            0,
+            Math.round(yPx * scaleY),
+            tileCanvas.width,
+            tileCanvas.height,
+            0,
+            0,
+            tileCanvas.width,
+            tileCanvas.height,
+          );
+        }
+        const tex = new THREE.CanvasTexture(tileCanvas);
+        nextTiles.push({
+          texture: tex,
+          yStartPx: yPx,
+          heightPx: hPx,
+        });
+      }
+
+      // Evict oldest cached entry if cache grows too large (keep max 8 routes in GPU memory)
+      const cache = routeCacheRef.current;
+      if (forceRefresh && cache.has(cacheKey)) {
+        cache.get(cacheKey)?.tiles.forEach((t) => t.texture.dispose());
+      } else if (cache.size >= 8) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) {
+          cache.get(oldestKey)?.tiles.forEach((t) => t.texture.dispose());
+          cache.delete(oldestKey);
+        }
+      }
+      cache.set(cacheKey, { tiles: nextTiles, docHeightPx: fullHeight });
+
+      setDocHeightPx(fullHeight);
+      setTiles(nextTiles);
+    } catch (err) {
+      console.error("Failed to capture website into 3D paper textures:", err);
+    } finally {
+      if (seq === captureSeqRef.current) {
+        setIsCapturing(false);
+      }
+    }
+  }, []);
+
+  // Re-capture on resize/orientation ONLY when responsive tier changes (preserves scroll & rotation!)
+  React.useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onResize = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        const next = getCaptureConfig(window.innerWidth);
+        if (next.tier !== cfgRef.current.tier) {
+          cfgRef.current = next;
+          setCfg(next);
+          captureWebsiteTiles();
+        }
+      }, 260);
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+    };
+  }, [captureWebsiteTiles]);
+
+  // Re-capture on route change or theme switch (instant fast path after first font load)
+  React.useEffect(() => {
+    window.scrollTo({ top: 0 });
+    scrollProgressRef.current = 0;
+    setPct(0);
+    captureWebsiteTiles(fontsReadyRef.current);
+  }, [pathname, dark, captureWebsiteTiles]);
+
+  // Track normalized scroll progress (0..1)
+  React.useEffect(() => {
+    let lastPct = -1;
+    const onScroll = () => {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const p = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+      scrollProgressRef.current = p;
+      const nextPct = Math.round(p * 100);
+      if (nextPct !== lastPct) {
+        lastPct = nextPct;
+        setPct(nextPct);
+      }
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [docHeightPx]);
+
+  // Auto-feed print loop triggered by clicking the 3D printer power button
+  React.useEffect(() => {
+    if (!isPrinting) return;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      if (window.scrollY >= maxScroll - 2) {
+        setIsPrinting(false);
+        return;
+      }
+
+      window.scrollBy(0, 165 * dt);
+      rafId = requestAnimationFrame(step);
+    };
+
+    const stopOnUserInput = () => setIsPrinting(false);
+    window.addEventListener("wheel", stopOnUserInput, { passive: true });
+    window.addEventListener("touchstart", stopOnUserInput, { passive: true });
+
+    rafId = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("wheel", stopOnUserInput);
+      window.removeEventListener("touchstart", stopOnUserInput);
+    };
+  }, [isPrinting]);
+
+  // Lock scrolling while printer rests in the center before first power-button click
+  React.useEffect(() => {
+    if (!hasStarted) {
+      document.body.style.overflow = "hidden";
+      window.scrollTo({ top: 0 });
+    } else {
+      document.body.style.overflow = "";
+    }
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [hasStarted]);
+
+  const handleTogglePrint = React.useCallback(() => {
+    if (!hasStarted) {
+      // First click: slide printer down to bottom & emerge top half of the website
+      setHasStarted(true);
+      setIsPrinting(false);
+      window.scrollTo({ top: 0 });
+      scrollProgressRef.current = 0;
+      setPct(0);
+      return;
+    }
+    setIsPrinting((prev) => {
+      const next = !prev;
+      if (next) {
+        const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+        if (window.scrollY >= maxScroll - 4) {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      }
+      return next;
+    });
+  }, [hasStarted]);
+
+  const toggleTheme = () => {
+    setDark((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle("dark", next);
+      localStorage.setItem("tbc-theme", next ? "dark" : "light");
+      return next;
+    });
+  };
+
+  // Forward UV raycast hovers & clicks from the 3D paper mesh to the real DOM elements.
+  // Routes <a> links directly through Next.js router.push() so every header & page link
+  // navigates instantaneously instead of getting swallowed inside the off-screen container.
+  const handlePaperPointer = React.useCallback(
+    (domX: number, domY: number, isClick: boolean): boolean => {
+      const root = sourceRef.current;
+      if (!root) return false;
+      const rootRect = root.getBoundingClientRect();
+
+      const interactives = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          "a[href], button, input, textarea, select, [role='button'], [data-slot='accordion-trigger']",
+        ),
+      ).reverse();
+
+      let matched: HTMLElement | null = null;
+      for (const node of interactives) {
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        const x0 = r.left - rootRect.left;
+        const y0 = r.top - rootRect.top;
+        const x1 = x0 + r.width;
+        const y1 = y0 + r.height;
+        if (domX >= x0 - 4 && domX <= x1 + 4 && domY >= y0 - 4 && domY <= y1 + 4) {
+          matched = node;
+          break;
+        }
+      }
+
+      if (!matched) return false;
+      if (!isClick) return true;
+
+      // Check for an anchor link on the matched node or its nearest ancestor
+      const anchor = matched.closest<HTMLAnchorElement>("a[href]");
+      if (anchor) {
+        const href = anchor.getAttribute("href");
+        if (href) {
+          if (href.startsWith("mailto:") || href.startsWith("tel:")) {
+            window.location.href = href;
+          } else if (href.startsWith("http")) {
+            window.open(href, "_blank", "noopener,noreferrer");
+          } else if (href === pathnameRef.current) {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          } else {
+            router.push(href);
+          }
+          return true;
+        }
+      }
+
+      // Otherwise trigger the real button / interactive control and force a fast recapture
+      matched.click();
+      requestAnimationFrame(() => captureWebsiteTiles(true, true));
+      return true;
+    },
+    [captureWebsiteTiles, router],
+  );
+
+  const bg = dark ? "#08090B" : "#F7F7F5";
+
+  return (
+    <div
+      className="relative min-h-screen w-full overflow-x-hidden transition-colors duration-300"
+      style={{
+        backgroundColor: bg,
+        color: dark ? "#F5F5F5" : "#151515",
+      }}
+    >
+      {/* Full-viewport scribbled editorial backdrop lying behind the 3D printer & paper */}
+      <BrandBackdrop dark={dark} />
+
+      {/* Normalized scroll track driving physical 3D paper extension & retraction */}
+      <div
+        aria-hidden="true"
+        className="w-full pointer-events-none"
+        style={{ height: `${Math.max(2200, docHeightPx + 400)}px` }}
+      />
+
+      {/* Full-viewport interactive Three.js 3D Printer + Tiled Textured 3D Paper */}
+      <Printer3D
+        hasStarted={hasStarted}
+        isPrinting={isPrinting}
+        dark={dark}
+        onTogglePrint={handleTogglePrint}
+        scrollProgressRef={scrollProgressRef}
+        docHeightPx={docHeightPx}
+        docWidthPx={cfg.widthPx}
+        tiles={tiles}
+        isCapturing={isCapturing}
+        onPaperPointer={handlePaperPointer}
+        touchRotateMode={touchRotateMode}
+      />
+
+      {/* OFF-SCREEN REAL WEBSITE DOM (Responsive source of truth for texture capture + UV clicks) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed top-0 overflow-visible"
+        style={{
+          left: "-10000px",
+          width: `${cfg.widthPx}px`,
+          zIndex: -1,
+        }}
+      >
+        <div ref={sourceRef} style={{ width: `${cfg.widthPx}px` }}>
+          <Paper
+            as="article"
+            stock="paper"
+            edge={{ top: "torn" }}
+            tilt={false}
+            seed="tbc-continuous-textured-sheet"
+            className={`relative w-full overflow-x-clip ${
+              cfg.tier === "mobile" ? "px-5 pt-8 pb-12" : "px-8 pt-10 pb-14"
+            }`}
+          >
+            {/* Perforation metadata line */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+              <span>// printed edition — {pathname === "/" ? "home" : pathname.slice(1)}</span>
+              <Badge tone="grass">{BRAND.availability}</Badge>
+            </div>
+
+            {/* Printed Header directly ON TOP OF THE PAPER */}
+            <header className="mb-8 flex flex-wrap items-center justify-between gap-3 border-y border-dashed border-ink/20 py-4">
+              <Link
+                href="/"
+                className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.16em] uppercase text-ink"
+              >
+                <span
+                  className="inline-block h-2 w-2 rounded-full"
+                  style={{ backgroundColor: dark ? "#A5B4FC" : "#565DE8" }}
+                />
+                <span>{BRAND.name}</span>
+              </Link>
+
+              <nav className="flex flex-wrap items-center gap-1" aria-label="Primary">
+                {NAV_LINKS.map((item) => {
+                  const active =
+                    item.href === "/"
+                      ? pathname === "/"
+                      : pathname.startsWith(item.href);
+                  return (
+                    <Button
+                      key={item.href}
+                      asChild
+                      variant={active ? "secondary" : "ghost"}
+                      size="sm"
+                    >
+                      <Link href={item.href}>{item.label}</Link>
+                    </Button>
+                  );
+                })}
+              </nav>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={toggleTheme}
+                  aria-label="Toggle theme"
+                >
+                  <Icon name={dark ? "sun" : "moon"} size={17} />
+                </Button>
+
+                <Button asChild size="sm">
+                  <Link href="/contact">Let&apos;s Talk</Link>
+                </Button>
+              </div>
+            </header>
+
+            {children}
+          </Paper>
+        </div>
+      </div>
+
+      {/* Compact mobile/tablet gesture toggle pinned top-right (keeps 3D printer 100% unobstructed) */}
+      <div className="fixed top-3 right-3 z-30 md:hidden">
+        <Button
+          size="sm"
+          variant={touchRotateMode ? "default" : "outline"}
+          onClick={() => setTouchRotateMode((v) => !v)}
+          aria-pressed={touchRotateMode}
+        >
+          <Icon name={touchRotateMode ? "rotate-ccw" : "hand"} size={14} />
+          {touchRotateMode ? "Rotate On" : "Scroll Mode"}
+        </Button>
+      </div>
+
+      {/* Subtle status bar */}
+      <div className="pointer-events-none fixed bottom-2 left-0 right-0 z-30 flex items-center justify-center px-3 text-center font-mono text-[10px] uppercase tracking-[0.14em] opacity-65">
+        <span>
+          {!hasStarted
+            ? "Click the 3D power button to print the website · Drag to rotate"
+            : isCapturing
+              ? "Rendering printed texture…"
+              : isPrinting
+                ? `Printing ${pct}% · tap power button to pause`
+                : `Printed ${pct}% · Scroll to print · Click 3D power button · ${
+                    touchRotateMode ? "Drag to rotate" : "Drag to rotate (desktop)"
+                  }`}
+        </span>
+      </div>
+    </div>
+  );
+}
