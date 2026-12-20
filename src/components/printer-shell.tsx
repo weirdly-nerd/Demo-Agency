@@ -340,16 +340,22 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
       // Check for an anchor link on the matched node or its nearest ancestor
       const anchor = matched.closest<HTMLAnchorElement>("a[href]");
       if (anchor) {
-        const href = anchor.getAttribute("href");
-        if (href) {
-          if (href.startsWith("mailto:") || href.startsWith("tel:")) {
-            window.location.href = href;
-          } else if (href.startsWith("http")) {
-            window.open(href, "_blank", "noopener,noreferrer");
-          } else if (href === pathnameRef.current) {
-            window.scrollTo({ top: 0, behavior: "smooth" });
+        const rawHref = anchor.getAttribute("href");
+        if (rawHref) {
+          if (rawHref.startsWith("mailto:") || rawHref.startsWith("tel:")) {
+            window.location.href = rawHref;
+          } else if (rawHref.startsWith("http")) {
+            window.open(rawHref, "_blank", "noopener,noreferrer");
           } else {
-            router.push(href);
+            // Strip GitHub Pages basePath before passing to Next.js router.push(),
+            // otherwise Next.js prepends basePath a second time (/Demo-Agency/Demo-Agency/...)!
+            const cleanHref =
+              rawHref.replace(/^\/Demo-Agency(?=\/|$)/, "") || "/";
+            if (cleanHref === pathnameRef.current || cleanHref === `${pathnameRef.current}/`) {
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            } else {
+              router.push(cleanHref);
+            }
           }
           return true;
         }
