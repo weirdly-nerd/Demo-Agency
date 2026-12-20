@@ -359,12 +359,22 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
     });
   };
 
+  // Clear stale cached rects on route change & re-sync whenever layout/tiles settle
+  React.useEffect(() => {
+    interactiveRectsRef.current = [];
+  }, [pathname]);
+
+  React.useEffect(() => {
+    const id = requestAnimationFrame(syncInteractiveRects);
+    return () => cancelAnimationFrame(id);
+  }, [pathname, tiles, cfg, docHeightPx, syncInteractiveRects]);
+
   // Forward UV raycast hovers & clicks from the 3D paper mesh to the real DOM elements.
-  // Uses cached interactive bounding boxes (+6px hit padding) so hover/click detection is
-  // instantaneous and reliable, and returns the exact button rect for 3D hover feedback.
+  // Uses cached interactive bounding boxes (+6px hit padding) for instant hover feedback,
+  // and live-queries sourceRef on actual clicks so detached/shifted nodes can never fail.
   const handlePaperPointer = React.useCallback(
     (domX: number, domY: number, isClick: boolean): PaperPointerResult => {
-      if (interactiveRectsRef.current.length === 0) {
+      if (isClick || interactiveRectsRef.current.length === 0) {
         syncInteractiveRects();
       }
       const rects = interactiveRectsRef.current;
@@ -372,6 +382,7 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
 
       let matched: (typeof rects)[number] | null = null;
       for (const item of rects) {
+        if (!item.node.isConnected) continue;
         if (
           domX >= item.x - 6 &&
           domX <= item.x + item.width + 6 &&

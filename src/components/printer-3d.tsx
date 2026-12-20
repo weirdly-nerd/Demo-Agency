@@ -86,6 +86,7 @@ export function Printer3D({
   const touchRotateModeRef = React.useRef(touchRotateMode);
   const docHeightRef = React.useRef(docHeightPx);
   const docWidthRef = React.useRef(docWidthPx);
+  const tilesRef = React.useRef(tiles);
   const paperTilesGroupRef = React.useRef<THREE.Group | null>(null);
   const clipPlaneRef = React.useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, 1, 0), -SLOT_Y));
   const topClipPlaneRef = React.useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, -1, 0), DEFAULT_ROLL_LINE_Y));
@@ -102,97 +103,101 @@ export function Printer3D({
   touchRotateModeRef.current = touchRotateMode;
   docHeightRef.current = Math.max(1, docHeightPx);
   docWidthRef.current = Math.max(1, docWidthPx);
+  tilesRef.current = tiles;
   isCapturingRef.current = isCapturing;
 
-  // Rebuild tile segment meshes whenever new captured DOM textures arrive
-  React.useEffect(() => {
-    const group = paperTilesGroupRef.current;
-    if (!group) return;
+  const rebuildTileMeshes = React.useCallback(
+    (currentTiles: PaperTileData[], currentDocW: number) => {
+      const group = paperTilesGroupRef.current;
+      if (!group) return;
 
-    // Dispose previous tile meshes
-    while (group.children.length > 0) {
-      const child = group.children.pop() as THREE.Mesh;
-      if (child.geometry) child.geometry.dispose();
-      if (Array.isArray(child.material)) {
-        child.material.forEach((m) => m.dispose());
-      } else if (child.material) {
-        child.material.dispose();
+      // Dispose previous tile meshes
+      while (group.children.length > 0) {
+        const child = group.children.pop() as THREE.Mesh;
+        if (child.geometry) child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          child.material.forEach((m) => m.dispose());
+        } else if (child.material) {
+          child.material.dispose();
+        }
       }
-    }
-    interactiveTileMeshesRef.current = [];
+      interactiveTileMeshesRef.current = [];
 
-    const docW = Math.max(1, docWidthPx);
-    const worldPerPx = PAPER_WORLD_WIDTH / docW;
-    const clipPlanes = [clipPlaneRef.current, topClipPlaneRef.current];
+      const docW = Math.max(1, currentDocW);
+      const worldPerPx = PAPER_WORLD_WIDTH / docW;
+      const clipPlanes = [clipPlaneRef.current, topClipPlaneRef.current];
 
-    const backMat = new THREE.MeshStandardMaterial({
-      color: 0xf3eee2,
-      roughness: 0.96,
-      metalness: 0.0,
-      clippingPlanes: clipPlanes,
-      clipShadows: true,
-    });
-    const edgeMat = new THREE.MeshStandardMaterial({
-      color: 0xe3dac8,
-      roughness: 0.92,
-      metalness: 0.0,
-      clippingPlanes: clipPlanes,
-      clipShadows: true,
-    });
-
-    if (tiles.length === 0) {
-      // Blank thermal paper peeking slightly out before first capture completes
-      const placeholderGeo = new THREE.BoxGeometry(PAPER_WORLD_WIDTH, 2.2, PAPER_THICKNESS);
-      const placeholderMesh = new THREE.Mesh(placeholderGeo, backMat);
-      placeholderMesh.position.set(0, -1.1, -PAPER_THICKNESS * 0.5);
-      placeholderMesh.castShadow = true;
-      placeholderMesh.receiveShadow = true;
-      group.add(placeholderMesh);
-      return;
-    }
-
-    // Map each high-res texture tile sequentially along the continuous paper sheet
-    // Local y = 0 is the TOP edge of the website (Hero / Header)
-    // Local y = -totalWorldHeight is the BOTTOM edge of the website (Footer)
-    for (const tile of tiles) {
-      const tileWorldH = tile.heightPx * worldPerPx;
-      const yTop = -tile.yStartPx * worldPerPx;
-      const yCenter = yTop - tileWorldH * 0.5;
-
-      tile.texture.anisotropy = maxAnisoRef.current;
-      tile.texture.colorSpace = THREE.SRGBColorSpace;
-      tile.texture.minFilter = THREE.LinearMipmapLinearFilter;
-      tile.texture.magFilter = THREE.LinearFilter;
-      tile.texture.generateMipmaps = true;
-      tile.texture.needsUpdate = true;
-
-      const frontMat = new THREE.MeshBasicMaterial({
-        map: tile.texture,
-        toneMapped: false,
+      const backMat = new THREE.MeshStandardMaterial({
+        color: 0xf3eee2,
+        roughness: 0.96,
+        metalness: 0.0,
+        clippingPlanes: clipPlanes,
+        clipShadows: true,
+      });
+      const edgeMat = new THREE.MeshStandardMaterial({
+        color: 0xe3dac8,
+        roughness: 0.92,
+        metalness: 0.0,
         clippingPlanes: clipPlanes,
         clipShadows: true,
       });
 
-      const geo = new THREE.BoxGeometry(PAPER_WORLD_WIDTH, tileWorldH, PAPER_THICKNESS);
-      const mesh = new THREE.Mesh(geo, [
-        edgeMat,  // +x
-        edgeMat,  // -x
-        edgeMat,  // +y
-        edgeMat,  // -y
-        frontMat, // +z (printed website front surface!)
-        backMat,  // -z (cream matte paper back!)
-      ]);
-      mesh.position.set(0, yCenter, -PAPER_THICKNESS * 0.5);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData = {
-        yStartPx: tile.yStartPx,
-        heightPx: tile.heightPx,
-      };
-      group.add(mesh);
-      interactiveTileMeshesRef.current.push(mesh);
-    }
-  }, [tiles, docWidthPx]);
+      if (currentTiles.length === 0) {
+        const placeholderGeo = new THREE.BoxGeometry(PAPER_WORLD_WIDTH, 2.2, PAPER_THICKNESS);
+        const placeholderMesh = new THREE.Mesh(placeholderGeo, backMat);
+        placeholderMesh.position.set(0, -1.1, -PAPER_THICKNESS * 0.5);
+        placeholderMesh.castShadow = true;
+        placeholderMesh.receiveShadow = true;
+        group.add(placeholderMesh);
+        return;
+      }
+
+      for (const tile of currentTiles) {
+        const tileWorldH = tile.heightPx * worldPerPx;
+        const yTop = -tile.yStartPx * worldPerPx;
+        const yCenter = yTop - tileWorldH * 0.5;
+
+        tile.texture.anisotropy = maxAnisoRef.current;
+        tile.texture.colorSpace = THREE.SRGBColorSpace;
+        tile.texture.minFilter = THREE.LinearMipmapLinearFilter;
+        tile.texture.magFilter = THREE.LinearFilter;
+        tile.texture.generateMipmaps = true;
+        tile.texture.needsUpdate = true;
+
+        const frontMat = new THREE.MeshBasicMaterial({
+          map: tile.texture,
+          toneMapped: false,
+          clippingPlanes: clipPlanes,
+          clipShadows: true,
+        });
+
+        const geo = new THREE.BoxGeometry(PAPER_WORLD_WIDTH, tileWorldH, PAPER_THICKNESS);
+        const mesh = new THREE.Mesh(geo, [
+          edgeMat,
+          edgeMat,
+          edgeMat,
+          edgeMat,
+          frontMat,
+          backMat,
+        ]);
+        mesh.position.set(0, yCenter, -PAPER_THICKNESS * 0.5);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = {
+          yStartPx: tile.yStartPx,
+          heightPx: tile.heightPx,
+        };
+        group.add(mesh);
+        interactiveTileMeshesRef.current.push(mesh);
+      }
+    },
+    [],
+  );
+
+  // Rebuild tile segment meshes whenever new captured DOM textures arrive
+  React.useEffect(() => {
+    rebuildTileMeshes(tiles, docWidthPx);
+  }, [tiles, docWidthPx, rebuildTileMeshes]);
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -351,6 +356,9 @@ export function Printer3D({
     paperFeed.position.set(0, SLOT_Y + 0.02, SLOT_Z);
     assembly.add(paperFeed);
     paperTilesGroupRef.current = paperFeed;
+    if (tilesRef.current.length > 0) {
+      rebuildTileMeshes(tilesRef.current, docWidthRef.current);
+    }
 
     // 3a. Tactile 3D Button Hover & Press Highlight Overlay (synced to paperFeed position)
     const paperHoverGroup = new THREE.Group();
@@ -654,7 +662,7 @@ export function Printer3D({
         // Ignore hits below the outlet slot OR above the backwards top roll tangent line
         if (clipPlaneRef.current.distanceToPoint(hit.point) < 0) continue;
         if (topClipPlaneRef.current.distanceToPoint(hit.point) < 0) continue;
-        if (hit.face && hit.face.materialIndex !== 4) continue;
+        if (hit.face && hit.face.materialIndex === 5) continue;
         overPaper = true;
         if (hit.uv && hit.object.userData.heightPx !== undefined) {
           const domX = hit.uv.x * docWidthRef.current;
