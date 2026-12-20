@@ -18,6 +18,18 @@ import {
   makeRoundedRectShape,
 } from "@/components/printer-3d/paper-grain";
 
+export type PaperButtonRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type PaperPointerResult = {
+  hit: boolean;
+  rect?: PaperButtonRect;
+};
+
 export type PaperTileData = {
   texture: THREE.CanvasTexture;
   /** Start Y in DOM CSS pixels from top of website */
@@ -43,7 +55,7 @@ export type Printer3DTextureProps = {
   /** Status label for subtle capture progress */
   isCapturing: boolean;
   /** Callback when user clicks or hovers a UV coordinate on the 3D paper */
-  onPaperPointer?: (domX: number, domY: number, isClick: boolean) => boolean;
+  onPaperPointer?: (domX: number, domY: number, isClick: boolean) => PaperPointerResult;
   /** On touch devices, when true dragging rotates the 3D assembly; when false vertical swipe scrolls */
   touchRotateMode?: boolean;
   /** Called when WebGL fails to initialize or loses context permanently */
@@ -340,6 +352,40 @@ export function Printer3D({
     assembly.add(paperFeed);
     paperTilesGroupRef.current = paperFeed;
 
+    // 3a. Tactile 3D Button Hover & Press Highlight Overlay (synced to paperFeed position)
+    const paperHoverGroup = new THREE.Group();
+    paperHoverGroup.position.copy(paperFeed.position);
+    paperHoverGroup.visible = false;
+    assembly.add(paperHoverGroup);
+
+    const hoverFillGeo = new THREE.PlaneGeometry(1, 1);
+    const hoverFillMat = new THREE.MeshBasicMaterial({
+      color: 0x565de8,
+      transparent: true,
+      opacity: 0.12,
+      depthWrite: false,
+      clippingPlanes: [clipPlaneRef.current, topClipPlaneRef.current],
+    });
+    const hoverFillMesh = new THREE.Mesh(hoverFillGeo, hoverFillMat);
+    hoverFillMesh.position.z = 0.008;
+    paperHoverGroup.add(hoverFillMesh);
+
+    const hoverBorderPts = [
+      new THREE.Vector3(-0.5, -0.5, 0.01),
+      new THREE.Vector3(0.5, -0.5, 0.01),
+      new THREE.Vector3(0.5, 0.5, 0.01),
+      new THREE.Vector3(-0.5, 0.5, 0.01),
+    ];
+    const hoverBorderGeo = new THREE.BufferGeometry().setFromPoints(hoverBorderPts);
+    const hoverBorderMat = new THREE.LineBasicMaterial({
+      color: 0x151515,
+      transparent: true,
+      opacity: 0.72,
+      clippingPlanes: [clipPlaneRef.current, topClipPlaneRef.current],
+    });
+    const hoverBorderLine = new THREE.LineLoop(hoverBorderGeo, hoverBorderMat);
+    paperHoverGroup.add(hoverBorderLine);
+
     // 3b. BACKWARDS TOP PAPER ROLL COIL (Appears as soon as the paper reaches ROLL_LINE_Y)
     // Open-ended hollow spiral shell matching the user's reference photo:
     // Front edge stays tangent to the emerging paper sheet (z = SLOT_Z) and coils BACKWARD (-Z).
@@ -583,33 +629,93 @@ export function Printer3D({
     const rollWorldDown = new THREE.Vector3();
     const quatWorld = new THREE.Quaternion();
 
-    const getNDC = (e: PointerEvent) => {
+    let lastPointerClientX = 0;
+    let lastPointerClientY = 0;
+    let hasPointerPos = false;
+    let hoverPaperButton = false;
+    let pressingPaperButton = false;
+    let lastHoverCheckEmerged = -1;
+
+    const getNDCFromClient = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
-      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     };
 
-    const raycastPaperUV = (isClick: boolean): boolean => {
+    const raycastPaperUV = (isClick: boolean): { result: PaperPointerResult; overPaper: boolean } => {
       // Ignore paper hits before printing has started
-      if (!hasStartedRef.current) return false;
-      if (!onPaperPointerRef.current || interactiveTileMeshesRef.current.length === 0) return false;
+      if (!hasStartedRef.current) return { result: { hit: false }, overPaper: false };
+      if (!onPaperPointerRef.current || interactiveTileMeshesRef.current.length === 0) {
+        return { result: { hit: false }, overPaper: false };
+      }
       const hits = raycaster.intersectObjects(interactiveTileMeshesRef.current, false);
+      let overPaper = false;
       for (const hit of hits) {
         // Ignore hits below the outlet slot OR above the backwards top roll tangent line
         if (clipPlaneRef.current.distanceToPoint(hit.point) < 0) continue;
         if (topClipPlaneRef.current.distanceToPoint(hit.point) < 0) continue;
+        if (hit.face && hit.face.materialIndex !== 4) continue;
+        overPaper = true;
         if (hit.uv && hit.object.userData.heightPx !== undefined) {
           const domX = hit.uv.x * docWidthRef.current;
           const domY = hit.object.userData.yStartPx + (1 - hit.uv.y) * hit.object.userData.heightPx;
-          return onPaperPointerRef.current(domX, domY, isClick);
+          return { result: onPaperPointerRef.current(domX, domY, isClick), overPaper: true };
         }
       }
-      return false;
+      return { result: { hit: false }, overPaper };
     };
 
     const dom = renderer.domElement;
 
+    const applyButtonHoverVisual = (rect: PaperButtonRect | undefined) => {
+      if (!rect) {
+        paperHoverGroup.visible = false;
+        return;
+      }
+      const worldPerPx = PAPER_WORLD_WIDTH / docWidthRef.current;
+      const w = Math.max(0.08, (rect.width + 6) * worldPerPx);
+      const h = Math.max(0.08, (rect.height + 6) * worldPerPx);
+      const cx = -PAPER_WORLD_WIDTH * 0.5 + (rect.x + rect.width * 0.5) * worldPerPx;
+      const cy = -(rect.y + rect.height * 0.5) * worldPerPx;
+      hoverFillMesh.position.set(cx, cy, 0.008);
+      hoverFillMesh.scale.set(w, h, 1);
+      hoverBorderLine.position.set(cx, cy, 0.001);
+      hoverBorderLine.scale.set(w, h, 1);
+      hoverFillMat.opacity = pressingPaperButton ? 0.24 : 0.12;
+      hoverBorderMat.opacity = pressingPaperButton ? 0.92 : 0.68;
+      paperHoverGroup.visible = true;
+    };
+
+    const updateHoverCursor = () => {
+      if (!hasPointerPos || isDragging) return;
+      getNDCFromClient(lastPointerClientX, lastPointerClientY);
+      raycaster.setFromCamera(pointer, camera);
+
+      const btnHits = raycaster.intersectObject(hitTarget);
+      hoverButton = btnHits.length > 0;
+      if (hoverButton) {
+        hoverPaperButton = false;
+        applyButtonHoverVisual(undefined);
+        dom.style.cursor = "pointer";
+        return;
+      }
+
+      const { result, overPaper } = raycastPaperUV(false);
+      hoverPaperButton = result.hit;
+      if (result.hit) {
+        applyButtonHoverVisual(result.rect);
+        dom.style.cursor = "pointer";
+      } else {
+        applyButtonHoverVisual(undefined);
+        dom.style.cursor = overPaper ? "default" : "grab";
+      }
+    };
+
     const onPointerMove = (e: PointerEvent) => {
+      lastPointerClientX = e.clientX;
+      lastPointerClientY = e.clientY;
+      hasPointerPos = true;
+
       if (isDragging) {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
@@ -626,28 +732,34 @@ export function Printer3D({
         return;
       }
 
-      getNDC(e);
-      raycaster.setFromCamera(pointer, camera);
-      const btnHits = raycaster.intersectObject(hitTarget);
-      hoverButton = btnHits.length > 0;
-      if (hoverButton) {
-        dom.style.cursor = "pointer";
-        return;
-      }
-
-      const overLink = raycastPaperUV(false);
-      dom.style.cursor = overLink ? "pointer" : "grab";
+      updateHoverCursor();
     };
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
-      getNDC(e);
+      lastPointerClientX = e.clientX;
+      lastPointerClientY = e.clientY;
+      hasPointerPos = true;
+      getNDCFromClient(e.clientX, e.clientY);
       raycaster.setFromCamera(pointer, camera);
 
       const btnHits = raycaster.intersectObject(hitTarget);
       if (btnHits.length > 0) {
         pressPulse = 1.0;
         onToggleRef.current();
+        return;
+      }
+
+      // Check if user is pressing a button/link on the 3D paper:
+      // Never hijack a button press into a 3D drag! Give tactile press feedback and click on pointerup.
+      const { result } = raycastPaperUV(false);
+      if (result.hit) {
+        pressingPaperButton = true;
+        hoverPaperButton = true;
+        downX = e.clientX;
+        downY = e.clientY;
+        applyButtonHoverVisual(result.rect);
+        dom.style.cursor = "pointer";
         return;
       }
 
@@ -668,9 +780,19 @@ export function Printer3D({
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (pressingPaperButton) {
+        pressingPaperButton = false;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) < 28) {
+          getNDCFromClient(e.clientX, e.clientY);
+          raycaster.setFromCamera(pointer, camera);
+          raycastPaperUV(true);
+        }
+        updateHoverCursor();
+        return;
+      }
       if (e.pointerType === "touch" && !touchRotateModeRef.current) {
         if (Math.hypot(e.clientX - downX, e.clientY - downY) < 12) {
-          getNDC(e);
+          getNDCFromClient(e.clientX, e.clientY);
           raycaster.setFromCamera(pointer, camera);
           raycastPaperUV(true);
         }
@@ -679,11 +801,11 @@ export function Printer3D({
       if (!isDragging) return;
       isDragging = false;
       if (!didDrag) {
-        getNDC(e);
+        getNDCFromClient(e.clientX, e.clientY);
         raycaster.setFromCamera(pointer, camera);
         raycastPaperUV(true);
       }
-      dom.style.cursor = hoverButton ? "pointer" : "grab";
+      updateHoverCursor();
     };
 
     const onDoubleClick = () => {
@@ -809,6 +931,15 @@ export function Printer3D({
 
       paperFeed.visible = smoothEmerged > 0.02;
       paperFeed.position.y = SLOT_Y + 0.02 + smoothEmerged;
+      paperHoverGroup.position.copy(paperFeed.position);
+      if (!paperFeed.visible) {
+        paperHoverGroup.visible = false;
+      }
+
+      if (hasPointerPos && !isDragging && Math.abs(smoothEmerged - lastHoverCheckEmerged) > 0.02) {
+        lastHoverCheckEmerged = smoothEmerged;
+        updateHoverCursor();
+      }
 
       // Update world-space clipping plane welded to the EXACT dark outlet slot inside `assembly`
       assembly.updateMatrixWorld(true);
@@ -873,6 +1004,10 @@ export function Printer3D({
       rollShadowTex.dispose();
       foldHighlightGeo.dispose();
       foldHighlightMat.dispose();
+      hoverFillGeo.dispose();
+      hoverFillMat.dispose();
+      hoverBorderGeo.dispose();
+      hoverBorderMat.dispose();
       if (dom.parentNode === container) {
         container.removeChild(dom);
       }

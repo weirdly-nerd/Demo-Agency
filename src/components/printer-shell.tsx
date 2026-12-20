@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
 import { BrandBackdrop } from "@/components/brand-backdrop";
-import type { PaperTileData } from "@/components/printer-3d";
+import type { PaperPointerResult, PaperTileData } from "@/components/printer-3d";
 import { BRAND, NAV_LINKS } from "@/lib/site-data";
 
 const Printer3D = dynamic(
@@ -64,6 +64,37 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
   const captureSeqRef = React.useRef(0);
   const fontsReadyRef = React.useRef(false);
   const routeCacheRef = React.useRef<Map<string, { tiles: PaperTileData[]; docHeightPx: number }>>(new Map());
+  const interactiveRectsRef = React.useRef<
+    Array<{ node: HTMLElement; x: number; y: number; width: number; height: number }>
+  >([]);
+
+  const syncInteractiveRects = React.useCallback(() => {
+    const root = sourceRef.current;
+    if (!root) {
+      interactiveRectsRef.current = [];
+      return;
+    }
+    const rootRect = root.getBoundingClientRect();
+    const nodes = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        "a[href], button, input, textarea, select, [role='button'], [data-slot='accordion-trigger']",
+      ),
+    ).reverse();
+
+    const rects: Array<{ node: HTMLElement; x: number; y: number; width: number; height: number }> = [];
+    for (const node of nodes) {
+      const r = node.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      rects.push({
+        node,
+        x: r.left - rootRect.left,
+        y: r.top - rootRect.top,
+        width: r.width,
+        height: r.height,
+      });
+    }
+    interactiveRectsRef.current = rects;
+  }, []);
   const pathnameRef = React.useRef(pathname);
   pathnameRef.current = pathname;
   const darkRef = React.useRef(dark);
@@ -105,6 +136,7 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
       if (cached) {
         setDocHeightPx(cached.docHeightPx);
         setTiles(cached.tiles);
+        requestAnimationFrame(syncInteractiveRects);
         return;
       }
     }
@@ -187,6 +219,7 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
 
       setDocHeightPx(fullHeight);
       setTiles(nextTiles);
+      syncInteractiveRects();
     } catch (err) {
       console.error("Failed to capture website into 3D paper textures:", err);
       setFallbackMode(true);
@@ -327,39 +360,40 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
   };
 
   // Forward UV raycast hovers & clicks from the 3D paper mesh to the real DOM elements.
-  // Routes <a> links directly through Next.js router.push() so every header & page link
-  // navigates instantaneously instead of getting swallowed inside the off-screen container.
+  // Uses cached interactive bounding boxes (+6px hit padding) so hover/click detection is
+  // instantaneous and reliable, and returns the exact button rect for 3D hover feedback.
   const handlePaperPointer = React.useCallback(
-    (domX: number, domY: number, isClick: boolean): boolean => {
-      const root = sourceRef.current;
-      if (!root) return false;
-      const rootRect = root.getBoundingClientRect();
+    (domX: number, domY: number, isClick: boolean): PaperPointerResult => {
+      if (interactiveRectsRef.current.length === 0) {
+        syncInteractiveRects();
+      }
+      const rects = interactiveRectsRef.current;
+      if (rects.length === 0) return { hit: false };
 
-      const interactives = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          "a[href], button, input, textarea, select, [role='button'], [data-slot='accordion-trigger']",
-        ),
-      ).reverse();
-
-      let matched: HTMLElement | null = null;
-      for (const node of interactives) {
-        const r = node.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) continue;
-        const x0 = r.left - rootRect.left;
-        const y0 = r.top - rootRect.top;
-        const x1 = x0 + r.width;
-        const y1 = y0 + r.height;
-        if (domX >= x0 - 4 && domX <= x1 + 4 && domY >= y0 - 4 && domY <= y1 + 4) {
-          matched = node;
+      let matched: (typeof rects)[number] | null = null;
+      for (const item of rects) {
+        if (
+          domX >= item.x - 6 &&
+          domX <= item.x + item.width + 6 &&
+          domY >= item.y - 6 &&
+          domY <= item.y + item.height + 6
+        ) {
+          matched = item;
           break;
         }
       }
 
-      if (!matched) return false;
-      if (!isClick) return true;
+      if (!matched) return { hit: false };
+      const rect = {
+        x: matched.x,
+        y: matched.y,
+        width: matched.width,
+        height: matched.height,
+      };
+      if (!isClick) return { hit: true, rect };
 
       // Check for an anchor link on the matched node or its nearest ancestor
-      const anchor = matched.closest<HTMLAnchorElement>("a[href]");
+      const anchor = matched.node.closest<HTMLAnchorElement>("a[href]");
       if (anchor) {
         const rawHref = anchor.getAttribute("href");
         if (rawHref) {
@@ -386,25 +420,25 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
               router.push(cleanHref);
             }
           }
-          return true;
+          return { hit: true, rect };
         }
       }
 
       // If user clicks a text input, textarea, or select on the 3D paper texture,
       // open the live interactive readable HTML Paper view so typing, caret, dropdowns,
       // and mobile virtual keyboards work natively with zero friction!
-      const tag = matched.tagName.toUpperCase();
+      const tag = matched.node.tagName.toUpperCase();
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         setFallbackMode(true);
-        return true;
+        return { hit: true, rect };
       }
 
       // Otherwise trigger the real button / interactive control and force a fast recapture
-      matched.click();
+      matched.node.click();
       requestAnimationFrame(() => captureWebsiteTiles(true, true));
-      return true;
+      return { hit: true, rect };
     },
-    [captureWebsiteTiles, router],
+    [captureWebsiteTiles, router, syncInteractiveRects],
   );
 
   const bg = dark ? "#08090B" : "#F7F7F5";
