@@ -1,0 +1,5 @@
+User-Agent: *
+Allow: /
+Disallow: /studio/
+
+Sitemap: https://weirdly-nerd.github.io/Demo-Agency/sitemap.xml
