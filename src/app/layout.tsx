@@ -1,17 +1,8 @@
 import type { Metadata } from "next";
-import { Exile, Manrope, JetBrains_Mono } from "next/font/google";
+import { Manrope, JetBrains_Mono } from "next/font/google";
 import { InkProvider } from "@/lib/ink/react";
 import { PrinterShell } from "@/components/printer-shell";
 import "./globals.css";
-
-const exile = Exile({
-  subsets: ["latin"],
-  weight: ["400"],
-  variable: "--font-exile",
-  adjustFontFallback: false,
-  display: "swap",
-  preload: false,
-});
 
 const manrope = Manrope({
   subsets: ["latin"],
@@ -43,7 +34,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${exile.variable} ${manrope.variable} ${jetbrainsMono.variable}`}
+      className={`${manrope.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <body className="antialiased">

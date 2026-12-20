@@ -347,11 +347,19 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
           } else if (rawHref.startsWith("http")) {
             window.open(rawHref, "_blank", "noopener,noreferrer");
           } else {
-            // Strip GitHub Pages basePath before passing to Next.js router.push(),
-            // otherwise Next.js prepends basePath a second time (/Demo-Agency/Demo-Agency/...)!
-            const cleanHref =
-              rawHref.replace(/^\/Demo-Agency(?=\/|$)/, "") || "/";
-            if (cleanHref === pathnameRef.current || cleanHref === `${pathnameRef.current}/`) {
+            // Normalize internal hrefs for both local dev and GitHub Pages (basePath + trailingSlash):
+            let cleanHref = rawHref.replace(/^\/Demo-Agency(?=\/|$)/, "") || "/";
+            if (!cleanHref.startsWith("/")) cleanHref = `/${cleanHref}`;
+            if (cleanHref !== "/" && !cleanHref.endsWith("/") && !cleanHref.includes("#") && !cleanHref.includes("?")) {
+              cleanHref = `${cleanHref}/`;
+            }
+            const currentPath =
+              pathnameRef.current === "/"
+                ? "/"
+                : pathnameRef.current.endsWith("/")
+                  ? pathnameRef.current
+                  : `${pathnameRef.current}/`;
+            if (cleanHref === currentPath) {
               window.scrollTo({ top: 0, behavior: "smooth" });
             } else {
               router.push(cleanHref);

@@ -58,7 +58,6 @@ export default function HomePage() {
               wobble={0.35}
               seed="tbc-hero-title"
               className="mt-4 text-left leading-[1.05]"
-              style={{ fontFamily: "var(--font-exile), var(--font-script)" }}
             >
               We turn ideas into digital experiences.
             </Lettering>
