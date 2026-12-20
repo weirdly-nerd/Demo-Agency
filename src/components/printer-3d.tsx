@@ -31,6 +31,8 @@ export type Printer3DTextureProps = {
   onPaperPointer?: (domX: number, domY: number, isClick: boolean) => boolean;
   /** On touch devices, when true dragging rotates the 3D assembly; when false vertical swipe scrolls */
   touchRotateMode?: boolean;
+  /** Called when WebGL fails to initialize or loses context permanently */
+  onWebGLUnavailable?: () => void;
 };
 
 const PAPER_WORLD_WIDTH = 9.24; // Fits snugly inside the 9.65 dark outlet slot
@@ -162,6 +164,7 @@ export function Printer3D({
   isCapturing,
   onPaperPointer,
   touchRotateMode = false,
+  onWebGLUnavailable,
 }: Printer3DTextureProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const hasStartedRef = React.useRef(hasStarted);
@@ -169,6 +172,7 @@ export function Printer3D({
   const darkRef = React.useRef(dark);
   const onToggleRef = React.useRef(onTogglePrint);
   const onPaperPointerRef = React.useRef(onPaperPointer);
+  const onWebGLUnavailableRef = React.useRef(onWebGLUnavailable);
   const touchRotateModeRef = React.useRef(touchRotateMode);
   const docHeightRef = React.useRef(docHeightPx);
   const docWidthRef = React.useRef(docWidthPx);
@@ -184,6 +188,7 @@ export function Printer3D({
   darkRef.current = dark;
   onToggleRef.current = onTogglePrint;
   onPaperPointerRef.current = onPaperPointer;
+  onWebGLUnavailableRef.current = onWebGLUnavailable;
   touchRotateModeRef.current = touchRotateMode;
   docHeightRef.current = Math.max(1, docHeightPx);
   docWidthRef.current = Math.max(1, docWidthPx);
@@ -337,11 +342,17 @@ export function Printer3D({
     const lowPower =
       (typeof navigator !== "undefined" && (navigator.hardwareConcurrency || 4) <= 2) ||
       width < 430;
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !lowPower || (window.devicePixelRatio || 1) < 2,
-      alpha: true,
-      powerPreference: "high-performance",
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !lowPower || (window.devicePixelRatio || 1) < 2,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      onWebGLUnavailableRef.current?.();
+      return;
+    }
     const maxDpr = width < 600 ? 1.5 : 2;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
@@ -802,8 +813,37 @@ export function Printer3D({
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     const startTime = performance.now();
     let rafId = 0;
+    let isContextLost = false;
+    let isTabHidden = document.hidden;
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      isContextLost = true;
+      cancelAnimationFrame(rafId);
+      onWebGLUnavailableRef.current?.();
+    };
+    const onContextRestored = () => {
+      isContextLost = false;
+      renderer.shadowMap.needsUpdate = true;
+      if (!isTabHidden) {
+        rafId = requestAnimationFrame(animate);
+      }
+    };
+    const onVisibilityChange = () => {
+      isTabHidden = document.hidden;
+      if (isTabHidden) {
+        cancelAnimationFrame(rafId);
+      } else if (!isContextLost) {
+        rafId = requestAnimationFrame(animate);
+      }
+    };
+
+    dom.addEventListener("webglcontextlost", onContextLost);
+    dom.addEventListener("webglcontextrestored", onContextRestored);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const animate = () => {
+      if (isContextLost || isTabHidden) return;
       rafId = requestAnimationFrame(animate);
       const t = (performance.now() - startTime) * 0.001;
       const started = hasStartedRef.current;
@@ -915,6 +955,9 @@ export function Printer3D({
       dom.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
       dom.removeEventListener("dblclick", onDoubleClick);
+      dom.removeEventListener("webglcontextlost", onContextLost);
+      dom.removeEventListener("webglcontextrestored", onContextRestored);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       renderer.dispose();
       bodyGeo.dispose();
       bodyMat.dispose();

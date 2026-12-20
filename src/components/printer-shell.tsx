@@ -1,17 +1,22 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import * as THREE from "three";
-import { toCanvas } from "html-to-image";
 import { Paper } from "@/components/ui/paper";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
-import { Printer3D, type PaperTileData } from "@/components/printer-3d";
 import { BrandBackdrop } from "@/components/brand-backdrop";
+import type { PaperTileData } from "@/components/printer-3d";
 import { BRAND, NAV_LINKS } from "@/lib/site-data";
+
+const Printer3D = dynamic(
+  () => import("@/components/printer-3d").then((m) => m.Printer3D),
+  { ssr: false },
+);
 
 type LayoutTier = "mobile" | "tablet" | "desktop";
 
@@ -42,6 +47,7 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
   const [hasStarted, setHasStarted] = React.useState(false);
   const [isPrinting, setIsPrinting] = React.useState(false);
   const [isCapturing, setIsCapturing] = React.useState(false);
+  const [fallbackMode, setFallbackMode] = React.useState(false);
   const [touchRotateMode, setTouchRotateMode] = React.useState(false);
   const [pct, setPct] = React.useState(0);
   const [docHeightPx, setDocHeightPx] = React.useState(2600);
@@ -91,7 +97,8 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
     const el = sourceRef.current;
     if (!el) return;
     const { tier, widthPx, tileHeightPx, maxPixelRatio } = cfgRef.current;
-    const cacheKey = `${pathnameRef.current}|${tier}|${darkRef.current ? "dark" : "light"}`;
+    const dprBucket = Math.min(window.devicePixelRatio || 1, maxPixelRatio).toFixed(1);
+    const cacheKey = `${pathnameRef.current}|${tier}|${darkRef.current ? "dark" : "light"}|${dprBucket}`;
 
     if (!forceRefresh) {
       const cached = routeCacheRef.current.get(cacheKey);
@@ -106,6 +113,7 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
     setIsCapturing(true);
 
     try {
+      const { toCanvas } = await import("html-to-image");
       if (!fontsReadyRef.current && document.fonts?.ready) {
         await document.fonts.ready;
         fontsReadyRef.current = true;
@@ -181,6 +189,7 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
       setTiles(nextTiles);
     } catch (err) {
       console.error("Failed to capture website into 3D paper textures:", err);
+      setFallbackMode(true);
     } finally {
       if (seq === captureSeqRef.current) {
         setIsCapturing(false);
@@ -381,6 +390,15 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
         }
       }
 
+      // If user clicks a text input, textarea, or select on the 3D paper texture,
+      // open the live interactive readable HTML Paper view so typing, caret, dropdowns,
+      // and mobile virtual keyboards work natively with zero friction!
+      const tag = matched.tagName.toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        setFallbackMode(true);
+        return true;
+      }
+
       // Otherwise trigger the real button / interactive control and force a fast recapture
       matched.click();
       requestAnimationFrame(() => captureWebsiteTiles(true, true));
@@ -390,6 +408,60 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
   );
 
   const bg = dark ? "#08090B" : "#F7F7F5";
+
+  // Accessible / WebGL-fallback standard interactive HTML Paper view
+  if (fallbackMode) {
+    return (
+      <div
+        className="relative min-h-screen w-full overflow-x-hidden transition-colors duration-300"
+        style={{ backgroundColor: bg, color: dark ? "#F5F5F5" : "#151515" }}
+      >
+        <BrandBackdrop dark={dark} />
+        <main className="relative z-10 mx-auto max-w-4xl px-4 py-8 sm:px-6">
+          <Paper
+            as="article"
+            stock="paper"
+            edge={{ top: "torn" }}
+            tilt={false}
+            seed="tbc-fallback-paper"
+            className="w-full overflow-x-clip px-6 pt-8 pb-14 sm:px-10"
+          >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+              <span>// readable mode — {pathname === "/" ? "home" : pathname.slice(1)}</span>
+              <div className="flex items-center gap-2">
+                <Badge tone="grass">{BRAND.availability}</Badge>
+                <Button size="sm" variant="outline" onClick={() => setFallbackMode(false)}>
+                  Try 3D Printer
+                </Button>
+              </div>
+            </div>
+            <header className="mb-8 flex flex-wrap items-center justify-between gap-3 border-y border-dashed border-ink/20 py-4">
+              <Link href="/" className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.16em] uppercase text-ink">
+                <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: dark ? "#A5B4FC" : "#565DE8" }} />
+                <span>{BRAND.name}</span>
+              </Link>
+              <nav className="flex flex-wrap items-center gap-1" aria-label="Primary">
+                {NAV_LINKS.map((item) => (
+                  <Button key={item.href} asChild variant={pathname === item.href ? "secondary" : "ghost"} size="sm">
+                    <Link href={item.href}>{item.label}</Link>
+                  </Button>
+                ))}
+              </nav>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
+                  <Icon name={dark ? "sun" : "moon"} size={17} />
+                </Button>
+                <Button asChild size="sm">
+                  <Link href="/contact">Let&apos;s Talk</Link>
+                </Button>
+              </div>
+            </header>
+            {children}
+          </Paper>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -422,11 +494,34 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
         isCapturing={isCapturing}
         onPaperPointer={handlePaperPointer}
         touchRotateMode={touchRotateMode}
+        onWebGLUnavailable={() => setFallbackMode(true)}
       />
 
-      {/* OFF-SCREEN REAL WEBSITE DOM (Responsive source of truth for texture capture + UV clicks) */}
+      {/* Keyboard-accessible trigger synced to the 3D power button + Readable Mode toggle */}
+      <div className="fixed top-3 left-3 z-30 flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={handleTogglePrint}
+          className="sr-only focus:not-sr-only focus:relative"
+        >
+          {!hasStarted ? "Start Printing Website" : isPrinting ? "Pause Printing" : "Resume Printing"}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setFallbackMode(true)}
+          className="sr-only focus:not-sr-only focus:relative"
+        >
+          Switch to Readable Mode
+        </Button>
+      </div>
+
+      {/*
+        OFF-SCREEN REAL WEBSITE DOM (Single source of truth for texture capture + UV clicks + screen readers).
+        aria-hidden removed so semantic headings, links, buttons, and landmarks remain accessible.
+      */}
       <div
-        aria-hidden="true"
         className="pointer-events-none fixed top-0 overflow-visible"
         style={{
           left: "-10000px",
@@ -517,8 +612,12 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
         </Button>
       </div>
 
-      {/* Subtle status bar */}
-      <div className="pointer-events-none fixed bottom-2 left-0 right-0 z-30 flex items-center justify-center px-3 text-center font-mono text-[10px] uppercase tracking-[0.14em] opacity-65">
+      {/* Subtle status bar with screen-reader live updates */}
+      <div
+        role="status"
+        aria-live="polite"
+        className="pointer-events-none fixed bottom-2 left-0 right-0 z-30 flex items-center justify-center px-3 text-center font-mono text-[10px] uppercase tracking-[0.14em] opacity-65"
+      >
         <span>
           {!hasStarted
             ? "Click the 3D power button to print the website · Drag to rotate"

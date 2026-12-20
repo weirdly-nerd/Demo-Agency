@@ -52,7 +52,7 @@ export default function ContactPage() {
 
       <Paper stock="slip" tilt={false} seed="contact-form-sheet" className="p-6 sm:p-10">
         {submitted ? (
-          <Alert>
+          <Alert role="status" aria-live="polite">
             <Icon name="check" size={18} />
             <AlertTitle>Inquiry received</AlertTitle>
             <AlertDescription>
