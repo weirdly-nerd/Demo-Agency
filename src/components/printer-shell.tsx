@@ -71,6 +71,15 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
       setDark(true);
       document.documentElement.classList.add("dark");
     }
+    // Keep the printer docked & paper emerged across page navigations within the same session
+    // or when landing directly on any sub-page.
+    if (typeof window !== "undefined") {
+      const isSubPage = pathnameRef.current !== "/" && pathnameRef.current !== "";
+      if (isSubPage || sessionStorage.getItem("tbc-printer-started") === "1") {
+        setHasStarted(true);
+        sessionStorage.setItem("tbc-printer-started", "1");
+      }
+    }
     const initial = getCaptureConfig(window.innerWidth);
     cfgRef.current = initial;
     setCfg(initial);
@@ -279,6 +288,9 @@ export function PrinterShell({ children }: { children: React.ReactNode }) {
       // First click: slide printer down to bottom & emerge top half of the website
       setHasStarted(true);
       setIsPrinting(false);
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("tbc-printer-started", "1");
+      }
       window.scrollTo({ top: 0 });
       scrollProgressRef.current = 0;
       setPct(0);
